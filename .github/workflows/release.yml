@@ -81,11 +81,13 @@ jobs:
 
       - name: Build packages
         env:
-          # The standard arm64 macOS runner only has three cores. Thin LTO and
-          # line-table debug info made the iOS CLI build alone take 4h32m.
+          # The Intel runner lost communication during a highly parallel V8
+          # build. Keep the expensive native and Rust work within its memory.
+          CARGO_BUILD_JOBS: "3"
+          RUSTY_V8_JOBS: "2"
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_DEBUG: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
         run: make debs
 
       - name: Summarize
