@@ -137,7 +137,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: codex-code-mode-host
-          path: build/ios-arm64/payload/code-mode-host
+          path: build/ios-arm64/payload/codex-code-mode-host
           if-no-files-found: error
 
   package:
@@ -193,7 +193,7 @@ jobs:
         run: |
           mkdir -p build/payload
           install -m 0755 build/components/cli/codex build/payload/codex
-          install -m 0755 build/components/code-mode/code-mode-host build/payload/code-mode-host
+          install -m 0755 build/components/code-mode/codex-code-mode-host build/payload/codex-code-mode-host
           printf '%s\n' "$GITHUB_WORKSPACE/build/payload" >build/bin-path.txt
 
       - name: Package both bootstraps
