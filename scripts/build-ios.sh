@@ -23,6 +23,11 @@ all | cli | code-mode) ;;
     exit 64
     ;;
 esac
+
+src_dir="$(cd -- "$src_dir" && pwd -P)"
+mkdir -p "$scratch_dir"
+scratch_dir="$(cd -- "$scratch_dir" && pwd -P)"
+
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 # shellcheck source=../configuration/upstream.env

@@ -71,7 +71,7 @@ jobs:
           CARGO_BUILD_JOBS: "3"
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_DEBUG: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
         run: scripts/build-ios.sh build/src build/ios-arm64
 
       - name: Upload CLI payload
