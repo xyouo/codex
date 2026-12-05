@@ -50,7 +50,8 @@ $(error $(VERSION_FILE) is missing or empty; run make set-version VERSION=x.y.z)
 endif
 
 .PHONY: all help print-version print-upstream print-deb-path set-version \
-	bump-upstream follow-upstream rebase-patches check source build package deb \
+	bump-upstream follow-upstream rebase-patches check source build build-cli \
+	build-code-mode package deb \
 	deb-roothide deb-rootless debs checksums install clean
 
 .NOTPARALLEL:
@@ -65,6 +66,8 @@ help:
 	@echo "  check          Validate the scripts, the config, and the patch set"
 	@echo "  source         Fetch upstream at the pinned ref and apply patches/"
 	@echo "  build          Cross-compile the CLI and Code Mode host for iOS"
+	@echo "  build-cli      Cross-compile only the CLI payload"
+	@echo "  build-code-mode Cross-compile only the Code Mode host payload"
 	@echo "  deb            Package one flavor (PACKAGE_FLAVOR=$(PACKAGE_FLAVOR))"
 	@echo "  deb-roothide   Package for roothide (unprefixed, iphoneos-arm64e)"
 	@echo "  deb-rootless   Package for rootless (/var/jb, iphoneos-arm64)"
@@ -136,6 +139,14 @@ source:
 build: source
 	@mkdir -p "$(BUILD_DIR)"
 	@"$(IOS_BUILDER)" "$(SRC_DIR)" "$(SCRATCH_DIR)" >"$(BIN_PATH_FILE)"
+
+build-cli: source
+	@mkdir -p "$(BUILD_DIR)"
+	@BUILD_COMPONENT=cli "$(IOS_BUILDER)" "$(SRC_DIR)" "$(SCRATCH_DIR)" >"$(BUILD_DIR)/bin-path-cli.txt"
+
+build-code-mode: source
+	@mkdir -p "$(BUILD_DIR)"
+	@BUILD_COMPONENT=code-mode "$(IOS_BUILDER)" "$(SRC_DIR)" "$(SCRATCH_DIR)" >"$(BUILD_DIR)/bin-path-code-mode.txt"
 
 package:
 	@mkdir -p "$(PKG_DIR)"
