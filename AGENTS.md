@@ -120,10 +120,11 @@ build/                       everything generated; not source
   `git apply --unidiff-zero`. `make check` verifies relocation and rejects
   incompatible or ambiguous dependency changes.
 - `make build` — cross-compile and verify the Mach-O is iOS
-- `make debs` — both packages plus `SHA256SUMS`; what CI releases. On the
-  macOS runner this takes 2 to 4 hours because V8 is built from source; the
-  Release job timeout is 360 minutes, GitHub's ceiling. A run that shows
-  `cancelled` at exactly the timeout was killed, not broken.
+- `make debs` — both packages plus `SHA256SUMS`; what CI releases. A local
+  monolithic build takes 2 to 4 hours because V8 is built from source. The
+  Release workflow builds the CLI and Code Mode host in parallel as separate
+  jobs, packages them in a third job, and keeps every job below GitHub's
+  360-minute ceiling.
 - `make install` — install on an attached device and run `--version`.
   Over USB: `iproxy 4422:2222 &`
 

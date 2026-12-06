@@ -7,10 +7,9 @@ diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
 diff --git a/codex-rs/tui/Cargo.toml b/codex-rs/tui/Cargo.toml
 --- a/codex-rs/tui/Cargo.toml
 +++ b/codex-rs/tui/Cargo.toml
-@@ -147,3 +147,4 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
- [target.'cfg(target_os = "linux")'.dependencies]
- # Keep the same executor features as the credential store, which also uses zbus.
- zbus = "4.4.0"
+@@ -149,1 +149,2 @@
+-zbus = "4.4.0"
++zbus = "4.4.0"
 +arboard = { workspace = true, features = ["wayland-data-control"] }
 @@ -168,4 +169,5 @@ winsplit = "0.1"
  # Clipboard support via `arboard` is not available on Android/Termux.

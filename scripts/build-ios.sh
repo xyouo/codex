@@ -8,13 +8,26 @@
 
 set -Eeuo pipefail
 
-if [[ "$#" -ne 2 ]]; then
-    echo "usage: $0 <src-dir> <scratch-dir>" >&2
+if [[ "$#" -lt 2 || "$#" -gt 3 ]]; then
+    echo "usage: $0 <src-dir> <scratch-dir> [all|cli|code-mode]" >&2
     exit 64
 fi
 
 src_dir="$1"
 scratch_dir="$2"
+component="${3:-${BUILD_COMPONENT:-all}}"
+case "$component" in
+all | cli | code-mode) ;;
+*)
+    echo "error: component must be all, cli, or code-mode (got '$component')" >&2
+    exit 64
+    ;;
+esac
+
+src_dir="$(cd -- "$src_dir" && pwd -P)"
+mkdir -p "$scratch_dir"
+scratch_dir="$(cd -- "$scratch_dir" && pwd -P)"
+
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 # shellcheck source=../configuration/upstream.env
@@ -69,6 +82,8 @@ mkdir -p "$scratch_dir"
 cargo_home="$scratch_dir/cargo-home"
 mkdir -p "$cargo_home"
 export CARGO_HOME="$cargo_home"
+# Cargo libgit2 fails against chromium.googlesource.com on macOS runners.
+export CARGO_NET_GIT_FETCH_WITH_CLI=true
 export CARGO_TARGET_DIR="$scratch_dir/target"
 # rustc embeds source paths (panic locations, debug info) for the checkout and
 # every registry crate. Remap them so the binary does not carry the build
@@ -76,60 +91,70 @@ export CARGO_TARGET_DIR="$scratch_dir/target"
 # exporting RUSTFLAGS drops nothing.
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$src_dir=/src --remap-path-prefix=$scratch_dir=/build"
 
-rusty_v8_root="$scratch_dir/rusty-v8"
-"$repository_root/scripts/prepare-rusty-v8.sh" "$rusty_v8_root" >&2
+if [[ "$component" != code-mode ]]; then
+    # Host rustc would happily emit a darwin Mach-O if the target flag is dropped.
+    # The vtool check below is the backstop; this is the front.
+    (
+        cd "$cargo_root"
+        rustup run "$RUST_TOOLCHAIN" cargo build \
+            --release \
+            --target "$rust_target" \
+            --package "$CARGO_PACKAGE" \
+            --bin "$CARGO_BIN"
+    ) >&2
+fi
 
-locked_v8_version="$(awk '
-    $0 == "name = \"v8\"" { in_v8 = 1; next }
-    in_v8 && $1 == "version" { gsub(/\"/, "", $3); print $3; exit }
-' "$cargo_root/Cargo.lock")"
-source_v8_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$rusty_v8_root/Cargo.toml" | head -n1)"
-[[ -n "$locked_v8_version" && "$source_v8_version" == "$locked_v8_version" ]] || {
-    echo "error: Cargo.lock needs v8 ${locked_v8_version:-unknown}, but RUSTY_V8_REF provides ${source_v8_version:-unknown}" >&2
-    exit 65
-}
+if [[ "$component" != cli ]]; then
+    rusty_v8_root="$scratch_dir/rusty-v8"
+    "$repository_root/scripts/prepare-rusty-v8.sh" "$rusty_v8_root" >&2
 
-# Host rustc would happily emit a darwin Mach-O if the target flag is dropped.
-# The vtool check below is the backstop; this is the front.
-(
-    cd "$cargo_root"
-    rustup run "$RUST_TOOLCHAIN" cargo build \
-        --release \
-        --target "$rust_target" \
-        --package "$CARGO_PACKAGE" \
-        --bin "$CARGO_BIN"
-) >&2
+    locked_v8_version="$(awk '
+        $0 == "name = \"v8\"" { in_v8 = 1; next }
+        in_v8 && $1 == "version" { gsub(/\"/, "", $3); print $3; exit }
+    ' "$cargo_root/Cargo.lock")"
+    source_v8_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$rusty_v8_root/Cargo.toml" | head -n1)"
+    [[ -n "$locked_v8_version" && "$source_v8_version" == "$locked_v8_version" ]] || {
+        echo "error: Cargo.lock needs v8 ${locked_v8_version:-unknown}, but RUSTY_V8_REF provides ${source_v8_version:-unknown}" >&2
+        exit 65
+    }
 
-libclang_path="${LIBCLANG_PATH:-$(dirname "$(dirname "$(xcrun --find clang)")")/lib}"
-[[ -f "$libclang_path/libclang.dylib" ]] || {
-    echo "error: bindgen needs libclang 19+; set LIBCLANG_PATH to a directory containing libclang.dylib" >&2
-    exit 69
-}
-v8_patch="patch.crates-io.v8.path=\"$rusty_v8_root\""
-lock_file="$cargo_root/Cargo.lock"
-lock_backup="$scratch_dir/Cargo.lock.before-code-mode-host"
-/usr/bin/ditto "$lock_file" "$lock_backup"
-restore_cargo_lock() {
-    /usr/bin/ditto "$lock_backup" "$lock_file"
-}
-trap restore_cargo_lock EXIT
-(
-    cd "$cargo_root"
-    export V8_FROM_SOURCE=1
-    export GN_ARGS="ios_deployment_target=\"$MIN_IOS\""
-    export LIBCLANG_PATH="$libclang_path"
-    unset CLANG_BASE_PATH RUSTY_V8_ARCHIVE RUSTY_V8_MIRROR V8_FORCE_DEBUG
-    rustup run "$RUST_TOOLCHAIN" cargo build \
-        --release \
-        --target "$rust_target" \
-        --package "$CODE_MODE_HOST_PACKAGE" \
-        --bin "$CODE_MODE_HOST_BIN" \
-        --config "$v8_patch"
-) >&2
-restore_cargo_lock
-trap - EXIT
+    libclang_path="${LIBCLANG_PATH:-$(dirname "$(dirname "$(xcrun --find clang)")")/lib}"
+    [[ -f "$libclang_path/libclang.dylib" ]] || {
+        echo "error: bindgen needs libclang 19+; set LIBCLANG_PATH to a directory containing libclang.dylib" >&2
+        exit 69
+    }
+    v8_patch="patch.crates-io.v8.path=\"$rusty_v8_root\""
+    lock_file="$cargo_root/Cargo.lock"
+    lock_backup="$scratch_dir/Cargo.lock.before-code-mode-host"
+    /usr/bin/ditto "$lock_file" "$lock_backup"
+    restore_cargo_lock() {
+        /usr/bin/ditto "$lock_backup" "$lock_file"
+    }
+    trap restore_cargo_lock EXIT
+    (
+        cd "$cargo_root"
+        export V8_FROM_SOURCE=1
+        export GN_ARGS="ios_deployment_target=\"$MIN_IOS\""
+        export LIBCLANG_PATH="$libclang_path"
+        unset CLANG_BASE_PATH RUSTY_V8_ARCHIVE RUSTY_V8_MIRROR V8_FORCE_DEBUG
+        rustup run "$RUST_TOOLCHAIN" cargo build \
+            --release \
+            --target "$rust_target" \
+            --package "$CODE_MODE_HOST_PACKAGE" \
+            --bin "$CODE_MODE_HOST_BIN" \
+            --config "$v8_patch"
+    ) >&2
+    restore_cargo_lock
+    trap - EXIT
+fi
 
-binary_names=("$CARGO_BIN" "$CODE_MODE_HOST_BIN")
+binary_names=()
+if [[ "$component" != code-mode ]]; then
+    binary_names+=("$CARGO_BIN")
+fi
+if [[ "$component" != cli ]]; then
+    binary_names+=("$CODE_MODE_HOST_BIN")
+fi
 for binary_name in "${binary_names[@]}"; do
     executable="$CARGO_TARGET_DIR/$rust_target/release/$binary_name"
     [[ -f "$executable" ]] || { echo "error: build produced no $executable" >&2; exit 65; }

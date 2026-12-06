@@ -1,10 +1,6 @@
-# Tag vX.Y.Z → build the roothide and rootless packages and attach both, plus
-# their digests, to a GitHub Release.
-#
-# The release is what owngoal-packages scans. It looks for the newest release
-# that is neither a draft nor a prerelease and whose tag carries no
-# alpha/beta/rc/preview/dev/nightly marker, then picks the asset whose name ends
-# in the architecture it wants and verifies it against SHA256SUMS.
+# Build the two payloads in parallel, then package them once and publish the
+# current tag. Splitting CLI and V8 compilation keeps each macOS job
+# below GitHub's six-hour ceiling.
 
 name: Release
 
@@ -22,12 +18,107 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deb:
-    runs-on: macos-26
-    # V8 is built from source for the Code Mode host; 0.152.1 needed more
-    # than the 180 minutes earlier releases fit in. 360 is GitHub's ceiling.
+  cli:
+    runs-on: macos-26-intel
     timeout-minutes: 360
+    steps:
+      - name: Check out codex
+        uses: actions/checkout@v4
 
+      - name: Select newest Xcode
+        run: |
+          latest="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n1)"
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.95.0"
+          targets: aarch64-apple-ios
+
+      - name: Set release version
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: make set-version VERSION="${RELEASE_TAG}"
+
+      - name: Validate scripts, config, and patch set
+        run: make check
+
+      - name: Prepare patched source
+        run: make source
+
+      - name: Build CLI
+        env:
+          BUILD_COMPONENT: cli
+          CARGO_BUILD_JOBS: "3"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
+        run: scripts/build-ios.sh build/src build/ios-arm64
+
+      - name: Upload CLI payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-cli
+          path: build/ios-arm64/payload/codex
+          if-no-files-found: error
+
+  code-mode:
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    steps:
+      - name: Check out codex
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          latest="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n1)"
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.95.0"
+          targets: aarch64-apple-ios
+
+      - name: Set release version
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: make set-version VERSION="${RELEASE_TAG}"
+
+      - name: Validate scripts, config, and patch set
+        run: make check
+
+      - name: Prepare patched source
+        run: make source
+
+      - name: Build Code Mode host
+        env:
+          BUILD_COMPONENT: code-mode
+          CARGO_BUILD_JOBS: "3"
+          RUSTY_V8_JOBS: "2"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
+        run: scripts/build-ios.sh build/src build/ios-arm64
+
+      - name: Upload Code Mode host payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-code-mode-host
+          path: build/ios-arm64/payload/codex-code-mode-host
+          if-no-files-found: error
+
+  package:
+    needs: [cli, code-mode]
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - name: Check out codex
         uses: actions/checkout@v4
@@ -45,24 +136,36 @@ jobs:
           ldid -h 2>&1 | head -n1 || true
           dpkg-deb --version | head -n1
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.95.0"
-          targets: aarch64-apple-ios
-
-      - name: Set version from tag
+      - name: Set release version
         if: github.ref_type == 'tag'
-        run: make set-version VERSION="${GITHUB_REF_NAME}"
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: make set-version VERSION="${RELEASE_TAG}"
 
-      - name: Validate scripts, config, and patch set
-        run: make check
+      - name: Download CLI payload
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-cli
+          path: build/components/cli
 
-      - name: Prepare patched source
-        run: make source
+      - name: Download Code Mode host payload
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-code-mode-host
+          path: build/components/code-mode
 
-      - name: Build packages
-        run: make debs
+      - name: Assemble payload
+        run: |
+          mkdir -p build/payload
+          install -m 0755 build/components/cli/codex build/payload/codex
+          install -m 0755 build/components/code-mode/codex-code-mode-host build/payload/codex-code-mode-host
+          printf '%s\n' "$GITHUB_WORKSPACE/build/payload" >build/bin-path.txt
+
+      - name: Package both bootstraps
+        run: |
+          make PACKAGE_FLAVOR=rootless package
+          make PACKAGE_FLAVOR=roothide package
+          make checksums
 
       - name: Summarize
         run: |
@@ -79,7 +182,7 @@ jobs:
             dpkg-deb -I ./*iphoneos-arm64.deb | sed 's/^/    /'
           } >>"$GITHUB_STEP_SUMMARY"
 
-      - name: Upload artifacts
+      - name: Upload release packages
         uses: actions/upload-artifact@v4
         with:
           name: codex-debs
@@ -92,12 +195,13 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          ./scripts/release-notes.sh "${GITHUB_REF_NAME}" >/tmp/release-notes.md
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "codex ${GITHUB_REF_NAME}" \
+          ./scripts/release-notes.sh "${RELEASE_TAG}" >/tmp/release-notes.md
+          gh release create "${RELEASE_TAG}" \
+            --title "codex ${RELEASE_TAG}" \
             --notes-file /tmp/release-notes.md \
             build/Packages/*.deb build/Packages/SHA256SUMS \
-          || { gh release edit "${GITHUB_REF_NAME}" --notes-file /tmp/release-notes.md &&
-               gh release upload "${GITHUB_REF_NAME}" \
+          || { gh release edit "${RELEASE_TAG}" --notes-file /tmp/release-notes.md &&
+               gh release upload "${RELEASE_TAG}" \
                  build/Packages/*.deb build/Packages/SHA256SUMS --clobber; }
