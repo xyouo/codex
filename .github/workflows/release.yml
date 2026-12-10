@@ -205,3 +205,20 @@ jobs:
           || { gh release edit "${RELEASE_TAG}" --notes-file /tmp/release-notes.md &&
                gh release upload "${RELEASE_TAG}" \
                  build/Packages/*.deb build/Packages/SHA256SUMS --clobber; }
+
+  deploy-feed:
+    name: Queue APT feed deployment
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # Explicit dispatch also works for releases started with GITHUB_TOKEN.
+      # Pages resolves the latest release so an older retry cannot roll back the feed.
+      - name: Dispatch Pages on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run pages.yml --ref "$DEFAULT_BRANCH"
