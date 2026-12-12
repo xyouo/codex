@@ -2,8 +2,8 @@ diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
 --- a/codex-rs/Cargo.toml
 +++ b/codex-rs/Cargo.toml
 @@ -320,1 +320,1 @@
--arboard = { version = "3", features = ["wayland-data-control"] }
-+arboard = { version = "3" }
+-arboard = { version = "3.7", features = ["wayland-data-control"] }
++arboard = { version = "3.7" }
 diff --git a/codex-rs/tui/Cargo.toml b/codex-rs/tui/Cargo.toml
 --- a/codex-rs/tui/Cargo.toml
 +++ b/codex-rs/tui/Cargo.toml
