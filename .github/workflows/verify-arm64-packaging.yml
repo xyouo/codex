@@ -1,4 +1,4 @@
-name: Verify Apple Silicon packaging only
+name: Verify Intel packaging only
 on:
   push:
     branches: ['verify/arm64-packaging-01780']
@@ -8,8 +8,8 @@ permissions:
   contents: read
 jobs:
   package-only:
-    runs-on: macos-26
-    timeout-minutes: 35
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - name: Check out codex
         uses: actions/checkout@v4
@@ -17,8 +17,8 @@ jobs:
           ref: 768763420987771a487cb4261ffcd0715d826a79
           persist-credentials: false
 
-      - name: Confirm Apple Silicon
-        run: test "$(uname -m)" = arm64
+      - name: Confirm Intel
+        run: test "$(uname -m)" = x86_64
 
       - name: Select newest Xcode
         run: |
@@ -27,10 +27,44 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Install packaging tools
+      - name: Prime Homebrew with verified GNU mirror archives, then install tools
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
-          brew install ldid dpkg
-          ldid -h 2>&1 | head -n1 || true
+          set -euo pipefail
+          mkdir -p "$(brew --prefix)/var/homebrew/locks"
+          for formula in automake gnu-tar gpatch libunistring; do
+            metadata="$(brew info --json=v2 "$formula")"
+            url="$(jq -er '.formulae[0].urls.stable.url' <<< "$metadata")"
+            expected="$(jq -er '.formulae[0].urls.stable.checksum' <<< "$metadata")"
+            case "$url" in
+              https://ftp.gnu.org/gnu/*|http://ftp.gnu.org/gnu/*) suffix="$(printf '%s\n' "$url" | sed -E 's#^https?://ftp\.gnu\.org/gnu/##')" ;;
+              *) echo "Skipping non-GNU source for $formula"; continue ;;
+            esac
+            cache="$(brew --cache --build-from-source "$formula")"
+            mkdir -p "$(dirname "$cache")"
+            archive="$(mktemp)"
+            verified=false
+            for mirror in https://mirrors.kernel.org/gnu https://mirror.csclub.uwaterloo.ca/gnu; do
+              if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+                   --connect-timeout 12 --max-time 90 --retry 2 --output "$archive" "$mirror/$suffix" &&
+                 printf '%s  %s\n' "$expected" "$archive" | shasum -a 256 -c -; then
+                verified=true
+                break
+              fi
+            done
+            if [[ "$verified" != true ]]; then
+              rm -f "$archive"
+              echo "::error::Could not fetch a checksum-matching GNU archive for $formula"
+              exit 1
+            fi
+            mv -f "$archive" "$cache"
+          done
+          brew install ldid
+          brew install dpkg
+          command -v ldid
           dpkg-deb --version | head -n1
 
       - name: Set release version
