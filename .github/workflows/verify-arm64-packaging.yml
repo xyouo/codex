@@ -1,0 +1,94 @@
+name: Verify Apple Silicon packaging only
+on:
+  push:
+    branches: ['verify/arm64-packaging-01780']
+    paths: ['.github/workflows/verify-arm64-packaging.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  package-only:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - name: Check out codex
+        uses: actions/checkout@v4
+        with:
+          ref: 768763420987771a487cb4261ffcd0715d826a79
+          persist-credentials: false
+
+      - name: Confirm Apple Silicon
+        run: test "$(uname -m)" = arm64
+
+      - name: Select newest Xcode
+        run: |
+          latest="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n1)"
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install packaging tools
+        run: |
+          brew install ldid dpkg
+          ldid -h 2>&1 | head -n1 || true
+          dpkg-deb --version | head -n1
+
+      - name: Set release version
+        run: make set-version VERSION=v0.178.0
+
+      - name: Download CLI payload
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-cli
+          run-id: 49787281856
+          github-token: ${{ github.token }}
+          path: build/components/cli
+
+      - name: Download Code Mode host payload
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-code-mode-host
+          run-id: 49787281856
+          github-token: ${{ github.token }}
+          path: build/components/code-mode
+
+      - name: Assemble payload
+        run: |
+          mkdir -p build/payload
+          install -m 0755 build/components/cli/codex build/payload/codex
+          install -m 0755 build/components/code-mode/codex-code-mode-host build/payload/codex-code-mode-host
+          printf '%s\n' "$GITHUB_WORKSPACE/build/payload" >build/bin-path.txt
+
+      - name: Package both bootstraps
+        run: |
+          make PACKAGE_FLAVOR=rootless package
+          make PACKAGE_FLAVOR=roothide package
+          make checksums
+
+      - name: Verify test packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build/Packages
+          shasum -a 256 -c SHA256SUMS
+          shopt -s nullglob
+          debs=(*.deb)
+          test "${#debs[@]}" -eq 2
+          architectures=()
+          for deb in "${debs[@]}"; do
+            test "$(dpkg-deb -f "$deb" Package)" = wiki.qaq.codex
+            version="$(dpkg-deb -f "$deb" Version)"
+            [[ "$version" = "0.178.0" || "$version" = "0.178.0-"* ]]
+            arch="$(dpkg-deb -f "$deb" Architecture)"
+            architectures+=("$arch")
+            extraction="$(mktemp -d)"
+            dpkg-deb -x "$deb" "$extraction"
+            for name in codex codex-code-mode-host; do
+              binary="$(find "$extraction" -type f -name "$name" -print -quit)"
+              test -n "$binary"
+              lipo -verify_arch arm64 "$binary"
+              codesign -d "$binary" >/dev/null 2>&1
+            done
+            printf '%s %s %s\n' "$deb" "$version" "$arch" >> "$GITHUB_STEP_SUMMARY"
+          done
+          test "$(printf '%s\n' "${architectures[@]}" | sort | paste -sd ' ' -)" = "iphoneos-arm64 iphoneos-arm64e"
