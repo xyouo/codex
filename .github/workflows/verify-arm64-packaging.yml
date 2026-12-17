@@ -120,8 +120,10 @@ jobs:
             for name in codex codex-code-mode-host; do
               binary="$(find "$extraction" -type f -name "$name" -print -quit)"
               test -n "$binary"
-              lipo -verify_arch arm64 "$binary"
-              codesign -d "$binary" >/dev/null 2>&1
+              binary_archs="$(lipo "$binary" -archs)"
+              printf '%s: %s\n' "$name" "$binary_archs"
+              grep -Eq '(^|[[:space:]])arm64(e)?([[:space:]]|$)' <<< "$binary_archs"
+              codesign -d "$binary"
             done
             printf '%s %s %s\n' "$deb" "$version" "$arch" >> "$GITHUB_STEP_SUMMARY"
           done
